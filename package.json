@@ -1,0 +1,10 @@
+{
+  "name": "ai-hub",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Konteks dan pembagian tugas bersama untuk beberapa AI di satu proyek",
+  "bin": { "ai-hub": "cli.js" },
+  "scripts": { "test": "node --test" },
+  "dependencies": { "@modelcontextprotocol/sdk": "^1.32.3" }
+}
