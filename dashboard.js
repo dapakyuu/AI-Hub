@@ -7,7 +7,9 @@ import { execFile, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { Hub } from './hub.js';
-import { cariProgram, daftarBawaan, hentikanTanya, jalankan, kemampuan, tanyaSamping } from './ai.js';
+import { buatLayanan } from './layanan.js';
+import { programAI } from './umum.js';
+import { daftarBawaan, hentikanTanya, jalankan, kemampuan, tanyaSamping } from './ai.js';
 
 const sini = path.dirname(fileURLToPath(import.meta.url));
 const jalan = promisify(execFile);
@@ -15,7 +17,7 @@ const MAKS_PESAN = 300, MAKS_ARSIP = 20, MAKS_HARI = 60, MAKS_GAMBAR = 4, MAKS_B
 const BERKAS = {
   '/': ['index.html', 'text/html; charset=utf-8'], '/app.js': ['app.js', 'text/javascript; charset=utf-8'], '/alat.js': ['alat.js', 'text/javascript; charset=utf-8'], '/panduan.js': ['panduan.js', 'text/javascript; charset=utf-8'], '/gaya.css': ['gaya.css', 'text/css; charset=utf-8'],
   '/gambar/pagi.webp': ['gambar/pagi.webp', 'image/webp'], '/gambar/malam.webp': ['gambar/malam.webp', 'image/webp'],
-  '/gambar/claude.png': ['gambar/claude.png', 'image/png'], '/gambar/codex.png': ['gambar/codex.png', 'image/png'], '/gambar/copilot.png': ['gambar/copilot.png', 'image/png'], '/tur.js': ['tur.js', 'text/javascript; charset=utf-8'],
+  '/gambar/claude.png': ['gambar/claude.png', 'image/png'], '/gambar/codex.png': ['gambar/codex.png', 'image/png'], '/gambar/copilot.png': ['gambar/copilot.png', 'image/png'], '/tur.js': ['tur.js', 'text/javascript; charset=utf-8'], '/kelola.js': ['kelola.js', 'text/javascript; charset=utf-8'],
 };
 const GAMBAR = {
   'image/png': ['png', (b) => b.toString('latin1', 1, 4) === 'PNG'], 'image/jpeg': ['jpg', (b) => b[0] === 0xff && b[1] === 0xd8],
@@ -31,10 +33,10 @@ const kapital = (s) => s[0].toUpperCase() + s.slice(1);
 // Pesan dari logika hub adalah salah pakai, bukan kerusakan server.
 const lewatHub = (fn) => { try { return fn(); } catch (e) { if (e instanceof TypeError) throw e; throw new Galat(409, kapital(e.message)); } };
 
-function tulisAman(berkas, isi) {
+function tulisAman(berkas, isi, spasi) {
   fs.mkdirSync(path.dirname(berkas), { recursive: true });
   const tmp = `${berkas}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(isi));
+  fs.writeFileSync(tmp, JSON.stringify(isi, null, spasi));
   // Ganti nama supaya berkas lama tetap utuh bila proses mati di tengah penulisan.
   try { fs.renameSync(tmp, berkas); } catch { fs.copyFileSync(tmp, berkas); fs.rmSync(tmp, { force: true }); }
 }
@@ -180,7 +182,7 @@ class Ruang {
   }
 }
 
-export function buatDashboard({ dasar, ai: daftarAI, data, port = 4747 }) {
+export function buatDashboard({ dasar, ai: daftarAI, data, port = 4747, simpanAI, layanan: opsiLayanan }) {
   const token = crypto.randomBytes(24).toString('hex');
   const ruang = new Map(), pendengar = new Map(), lampiran = path.join(data, 'lampiran');
   let tutup = false;
@@ -223,6 +225,10 @@ export function buatDashboard({ dasar, ai: daftarAI, data, port = 4747 }) {
   }
 
   const mampu = new Map();
+  const sibuk = (id) => [...ruang].some(([k, r]) => k.endsWith(`/${id}`) && Boolean(r.kerja || r.samping.kerja));
+  fs.mkdirSync(data, { recursive: true });
+  const layanan = buatLayanan({ daftarAI, data, sibuk, simpan: () => simpanAI?.(daftarAI), berubah: (id) => { for (const k of mampu.keys()) if (k.startsWith(`${id}|`)) mampu.delete(k); }, ...opsiLayanan });
+  const cekSiap = (ai) => { if (layanan.diproses(ai.id)) throw new Galat(409, `${ai.nama} masih dipasang atau sedang masuk. Tunggu sampai selesai`); };
   function ambilKemampuan(folder, ai) {
     const kunci = `${ai.id}|${folder}`, lama = mampu.get(kunci);
     if (lama && Date.now() - lama.waktu < 10 * 60e3) return lama.janji;
@@ -471,10 +477,17 @@ export function buatDashboard({ dasar, ai: daftarAI, data, port = 4747 }) {
   }
 
   const aksi = {
+    tambahAI: ({ asal, akun }) => layanan.tambah({ asal, akun }),
+    lepasAI: ({ ai }) => layanan.lepas({ ai }),
+    pasangAI: ({ ai }) => layanan.pasang({ ai }),
+    masukAI: ({ ai, cara }) => layanan.masuk({ ai, cara }),
+    kodeMasuk: ({ ai, kode }) => layanan.kodeMasuk({ ai, kode }),
+    batalProses: ({ ai }) => layanan.batalProses({ ai }),
+    periksaAI: ({ ai }) => layanan.periksaLagi({ ai }),
     // Jalan sendiri di samping pekerjaan utama, jadi tidak pernah masuk antrean.
     samping({ proyek, ai: idAI, teks, model, effort }) {
       const folder = cekProyek(proyek), ai = cekAI(idAI), r = ambilRuang(proyek, idAI);
-      cekPilihan(model, effort);
+      cekPilihan(model, effort); cekSiap(ai);
       const soal = typeof teks === 'string' ? teks.replace(SAMPING, '').trim() : '';
       if (!soal) throw new Galat(400, 'Tulis pertanyaannya, misalnya: /btw apa isi folder tests?');
       if (r.samping.kerja) throw new Galat(409, 'Pertanyaan sampingan sebelumnya masih dijawab');
@@ -487,7 +500,7 @@ export function buatDashboard({ dasar, ai: daftarAI, data, port = 4747 }) {
       cekProyek(proyek);
       const ai = cekAI(idAI), r = ambilRuang(proyek, idAI);
       if (r.kerja && !antre) throw new Galat(409, `${ai.nama} masih bekerja. Tunggu selesai atau hentikan dulu`);
-      cekPilihan(model, effort, mode);
+      cekPilihan(model, effort, mode); cekSiap(ai);
       if (!tugas && (typeof teks !== 'string' || !teks.trim())) throw new Galat(400, 'Perintah masih kosong');
       if (tugas) siapkanTugas(proyek, idAI, tugas);
       const isi = { teks: tugas ? undefined : teks.trim(), model, effort, mode, tugas, gambar: gambar.length && !SESI_BARU.test(teks?.trim() ?? '') ? simpanGambar(gambar) : [] };
@@ -530,7 +543,7 @@ export function buatDashboard({ dasar, ai: daftarAI, data, port = 4747 }) {
     // Disetujui user: branch utama dibawa ke folder tugas, lalu satu AI hanya menyunting berkas yang bentrok.
     async bereskan({ proyek, id, ai: idAI, model, effort, mode }) {
       cekProyek(proyek); cekPilihan(model, effort, mode);
-      const ai = cekAI(idAI), r = ambilRuang(proyek, idAI), sibuk = () => { if (r.kerja) throw new Galat(409, `${ai.nama} masih bekerja. Pilih AI lain atau tunggu selesai`); };
+      const ai = cekAI(idAI), r = ambilRuang(proyek, idAI), sibuk = () => { cekSiap(ai); if (r.kerja) throw new Galat(409, `${ai.nama} masih bekerja. Pilih AI lain atau tunggu selesai`); };
       sibuk(); cekDiam(proyek, id);
       const berkas = await denganGit(proyek, id, async (alat) => {
         const { hub, t, folder, git } = alat, utama = hub.gitCoba('symbolic-ref', '--short', 'HEAD');
@@ -559,6 +572,7 @@ export function buatDashboard({ dasar, ai: daftarAI, data, port = 4747 }) {
     setujuRencana({ proyek, ai: idAI, model, effort }) {
       cekProyek(proyek); cekPilihan(model, effort);
       const ai = cekAI(idAI), r = ambilRuang(proyek, idAI), p = r.data.pesan.at(-1);
+      cekSiap(ai);
       if (r.kerja) throw new Galat(409, `${ai.nama} masih bekerja`);
       if (p?.jenis !== 'rencana') throw new Galat(409, 'Rencana ini sudah lewat. Tulis perintah baru');
       if (p.tugas) {
@@ -608,7 +622,15 @@ export function buatDashboard({ dasar, ai: daftarAI, data, port = 4747 }) {
           res.writeHead(200, { 'Content-Type': tipe });
           return res.end(fs.readFileSync(path.join(sini, 'web', f)));
         }
-        if (url.pathname === '/api/awal') return json(200, { token, proyek: proyekAda(), folderLain: folderLain(), ai: daftarAI.map((a) => ({ id: a.id, nama: a.nama, jenis: a.jenis, tersedia: Boolean(a.program ?? cariProgram(a.jenis)) })) });
+        if (url.pathname === '/api/awal') return json(200, { token, proyek: proyekAda(), folderLain: folderLain(), ai: daftarAI.map((a) => ({ id: a.id, nama: a.nama, jenis: a.jenis, tersedia: Boolean(programAI(a)), ikon: Boolean(layanan.ikon(a.id)) })) });
+        if (url.pathname === '/api/layanan') return json(200, layanan.daftar());
+        if (url.pathname === '/api/katalog') return json(200, await layanan.katalog());
+        if (url.pathname === '/api/ikon') {
+          const f = layanan.ikon(q.get('ai'));
+          if (!f) throw new Galat(404, 'Ikon tidak ada');
+          res.writeHead(200, { 'Content-Type': 'image/svg+xml' });
+          return res.end(fs.readFileSync(f));
+        }
         if (url.pathname === '/api/hasil') return json(200, hasil(q.get('proyek'), q.get('id'), q.has('kode')));
         if (url.pathname === '/api/kemampuan') { const folder = cekProyek(q.get('proyek')); return json(200, await ambilKemampuan(folder, cekAI(q.get('ai')))); }
         if (url.pathname === '/api/pemakaian') return json(200, pakai);
@@ -633,6 +655,7 @@ export function buatDashboard({ dasar, ai: daftarAI, data, port = 4747 }) {
       }
       const nama = url.pathname.match(/^\/api\/(\w+)$/)?.[1];
       if (req.method === 'POST' && Object.hasOwn(aksi, nama ?? '')) {
+        if (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) throw new Galat(403, 'Permintaan dari situs lain ditolak');
         if (req.headers['x-ai-hub'] !== token) throw new Galat(403, 'Halaman ini kedaluwarsa, muat ulang');
         const maks = nama === 'perintah' ? 28e6 : 200_000, potongan = [];
         let besar = 0;
@@ -653,11 +676,11 @@ export function buatDashboard({ dasar, ai: daftarAI, data, port = 4747 }) {
   server.keepAliveTimeout = 120e3;
   return {
     server, token,
-    mulai: () => new Promise((ok, gagal) => { server.once('error', gagal); server.listen(port, '127.0.0.1', () => ok(server.address().port)); }),
+    mulai: () => new Promise((ok, gagal) => { server.once('error', gagal); server.listen(port, '127.0.0.1', () => { layanan.bersihkan(); ok(server.address().port); }); }),
     tutup() {
       tutup = true;
       clearInterval(pantau);
-      hentikanTanya();
+      layanan.tutup(); hentikanTanya();
       for (const r of ruang.values()) { for (const k of [r.kerja, r.samping.kerja]) (k?.hentiPaksa ?? k?.henti)?.(); r.tulis(); }
       for (const set of pendengar.values()) for (const res of set) res.end();
       return new Promise((ok) => { server.close(ok); server.closeAllConnections(); });
@@ -670,5 +693,5 @@ export function bacaConfig() {
   if (!fs.existsSync(f)) {
     fs.writeFileSync(f, `${JSON.stringify({ port: 4747, dasar: path.dirname(sini), ai: daftarBawaan() }, null, 2)}\n`);
   }
-  return { ...JSON.parse(fs.readFileSync(f, 'utf8')), data: path.join(sini, 'data') };
+  return { ...JSON.parse(fs.readFileSync(f, 'utf8')), data: path.join(sini, 'data'), simpanAI: (ai) => tulisAman(f, { ...JSON.parse(fs.readFileSync(f, 'utf8')), ai }, 2) };
 }

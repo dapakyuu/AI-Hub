@@ -1,17 +1,20 @@
 # AI Hub
 
-Beberapa AI (Claude, Claude2, Codex, Copilot) mengerjakan tugas berbeda di proyek yang sama tanpa penjelasan ulang.
+Beberapa AI (Claude, Codex, Copilot, Gemini, Grok, dan lainnya) mengerjakan tugas berbeda di proyek yang sama tanpa penjelasan ulang.
 Sesi dan riwayat chat tiap akun tetap terpisah; yang dibagi hanya tugas, keputusan, dan aturan proyek.
 
 ## Pasang program
 
-Butuh Node.js 22, git, dan CLI AI yang dipakai (sudah login).
+Butuh Node.js 22 dan git. CLI tiap AI bisa dipasang lewat dashboard.
 
 ```bash
 git clone https://github.com/dapakyuu/AI-Hub D:/Coding/ai-hub
 cd D:/Coding/ai-hub
 npm install
+npm start
 ```
+
+Di Windows, `Buka Dashboard.cmd` menjalankan keduanya. Program ini dibuat dan diuji di Windows; di macOS dan Linux belum diuji.
 
 Sesuaikan `D:/Coding` di bawah ini dengan folder tempat proyekmu.
 
@@ -36,6 +39,18 @@ Panduan langkah demi langkah ada di dalam dashboard: klik ikon buku di Dock. Tom
 4. Hasil tugas yang selesai digabung otomatis ke branch utama. Angka merah di Dock berarti ada izin, rencana, atau bentrok yang menunggu jawabanmu.
 5. "Lihat hasil" menampilkan ringkasannya; kodenya dimuat setelah klik "Lihat perubahan kode". Dari sana folder tugas juga bisa dihapus.
 
+### Kelola AI
+
+Tombol "Kelola AI" di menu atas memasang CLI, masuk ke akun, dan menambah AI lain. Kalau belum ada AI yang siap, jendelanya terbuka sendiri.
+
+- **Pasang**: mengunduh CLI resmi (npm, atau berkas dari pembuatnya) ke folder `alat/` tanpa izin admin. CLI yang sudah ada di komputer langsung dipakai. "Perbarui" hanya ada untuk yang dipasang dari sini.
+- **Masuk**: menjalankan perintah masuk milik CLI-nya, lalu kamu menyelesaikannya di browser. Kata sandi tidak pernah lewat dashboard, dan tokennya disimpan oleh CLI-nya sendiri.
+- **Tambah AI**: akun Claude atau Codex lain, atau AI dari [daftar resmi ACP](https://agentclientprotocol.com) seperti Antigravity, Gemini, Grok, dan Qwen. Berkas yang bukan dari npm hanya ditampilkan kalau punya sidik jari SHA-256, dan dicocokkan sebelum dipakai.
+- **Lepas**: menghapus dari daftar beserta CLI yang dipasang dari sini. Percakapan dan akunnya tidak dihapus.
+- Kunci API yang sudah ada di komputer (misalnya `GEMINI_API_KEY`) dipakai otomatis oleh CLI-nya dan bisa ditagih. Dashboard menampilkannya di baris AI itu.
+
+AI tambahan mengikuti kemampuan CLI-nya: ada yang tidak punya mode Plan, pilihan effort, atau lanjutan sesi. Di mode auto, perintah yang tidak dikenali tetap ditanyakan.
+
 Mode dipilih di bawah kotak perintah dan diingat per AI:
 
 - **Auto** (bawaan): AI bekerja sendiri. Perintah yang menghapus atau membuang pekerjaan (`rm`, `git push`, `git reset --hard`, `migrate:fresh`, dan sejenisnya) tetap ditanyakan di Claude dan Copilot. Codex tidak bertanya, tetapi dibatasi sandbox folder proyek.
@@ -58,7 +73,7 @@ Daftar AI dan port ada di `config.json` (dibuat otomatis). Dashboard hanya bisa 
 
 `/btw pertanyaan` membuka obrolan samping: AI menjawab dari konteks percakapan tanpa menghentikan pekerjaannya dan tanpa menambah percakapan utama. AI tidak memakai alat di sana, dan isinya hilang saat sesi baru dimulai atau dashboard ditutup. Copilot belum bisa mencabangkan sesi, jadi ia hanya menerima potongan terakhir percakapan.
 
-Copilot memakai Copilot CLI (`npm install -g @github/copilot`, lalu `copilot login`). Di mode auto, ia tetap meminta izin untuk menghapus file dan mengakses berkas di luar proyek.
+Di mode auto, Copilot tetap meminta izin untuk menghapus file dan mengakses berkas di luar proyek.
 
 ## Pakai lewat IDE
 

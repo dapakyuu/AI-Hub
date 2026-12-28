@@ -90,13 +90,25 @@ export function buatLatihan({ ai, kolom, gambar }) {
       return { pesan: `Bentrok tugas ${idTugas} sedang dibereskan (contoh).` };
     },
   };
+  // Kelola AI: satu AI contoh yang belum masuk, supaya alurnya bisa dicoba tanpa akun.
+  const layanan = [...ai.map((a) => ({ id: a.id, nama: a.nama, jenis: a.jenis, ikon: a.ikon, terpasang: true, dariSini: false, masuk: true, cara: [], proses: null }))];
+  const proses = (a, jenis, teks, ms, lain, usai) => { a.proses = { jenis, teks, persen: null, usai: false, sejak: Date.now(), ...lain }; nanti(ms, () => { if (a.proses?.usai === false) { a.proses = null; usai(); } }); };
+  Object.assign(aksi, {
+    tambahAI({ asal, akun }) { const a = { id: 'contoh', nama: asal ? 'AI contoh' : `Akun ${akun} contoh`, jenis: akun ?? 'acp', terpasang: false, dariSini: true, cara: [], proses: null }; layanan.push(a); proses(a, 'pasang', 'Mengunduh (contoh)', 2500, {}, () => { a.terpasang = true; a.masuk = false; }); return {}; },
+    masukAI({ ai: id }) { const a = layanan.find((x) => x.id === id); proses(a, 'masuk', 'Selesaikan di browser yang terbuka (contoh, tidak ada yang dibuka)', 3000, {}, () => { a.masuk = true; }); return {}; },
+    batalProses({ ai: id }) { const a = layanan.find((x) => x.id === id); a.proses = { ...a.proses, usai: true, galat: 'Dibatalkan.' }; return {}; },
+    pasangAI({ ai: id }) { const a = layanan.find((x) => x.id === id); proses(a, 'pasang', 'Mengunduh (contoh)', 2500, {}, () => { a.terpasang = true; a.masuk ??= false; }); return {}; },
+    lepasAI({ ai: id }) { if (id !== 'contoh') throw new Error('Di latihan, hanya AI contoh yang bisa dilepas.'); layanan.splice(layanan.findIndex((x) => x.id === id), 1); return {}; },
+  });
   const baca = {
+    layanan: () => layanan,
+    katalog: () => ({ akun: [], utama: 1, lain: layanan.some((a) => a.id === 'contoh') ? [] : [{ id: 'contoh', nama: 'AI contoh', ket: 'Di pemakaian nyata, di sini ada Gemini, Grok, Antigravity, dan lainnya.', pembuat: 'Latihan', dari: 'latihan', situs: null }] }),
     hasil: (q) => { const t = cari(q.get('id')); return { judul: t.judul, hasil: t.hasil, oleh: t.oleh, utama: 'main', branch: 'contoh', digabung: t.digabung, tertahan: t.tertahan, berkas: 1, diabaikan: [], diff: !q.has('kode') ? '' : 'diff --git a/harga.js b/harga.js\n@@ -1,2 +1,2 @@\n-export const diskon = 0;\n+export const diskon = 0.1;\n export const ongkir = 10000;\n' }; },
     riwayat: (q) => ruang.get(q.get('ai')).lama,
   };
 
   return {
-    ruang, samping, tugas, cari, papan, kabar,
+    ruang, samping, tugas, layanan, cari, papan, kabar,
     contohTugas: (judul) => aksi.buatTugas({ judul, tujuan: 'Contoh tugas untuk latihan.', kriteria: 'Test lolos', area: [], butuh: [] }),
     contohBentrok: () => { aksi.buatTugas({ judul: 'Ongkir gratis di atas 200 ribu', tujuan: 'Contoh tugas untuk latihan.', kriteria: 'Test lolos', area: [], butuh: [] }); Object.assign(tugas.at(-1), { status: 'selesai', oleh: ai[0].id, hasil: 'Contoh hasil.', digabung: false, tertahan: { sebab: 'Bentrok dengan main di: harga.js. Branch utama tidak berubah', bentrok: ['harga.js'] } }); papan(); },
     mintaIzin: () => { mintaIzin = true; },

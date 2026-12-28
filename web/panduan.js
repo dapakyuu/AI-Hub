@@ -58,6 +58,13 @@ function daftarBab(l) {
       { panel: satu, sasaran: () => kartuIzin()?.querySelector('.baris'), judul: 'Pilih jawabanmu', teks: 'Coba salah satunya.', sampai: () => !peminta() && lat().ruang.get(satu()).pesan.some((p) => p.jenis === 'izin'), lakukan: (s) => s.querySelector('button').click() },
       { sasaran: () => $('notifikasi'), judul: 'Nyalakan notifikasi', teks: 'Setelah panduan ini, klik lonceng supaya kamu diberi tahu saat ada izin yang menunggu, walau sedang membuka aplikasi lain.' },
     ] },
+    { id: 'ai', nama: 'Menambah AI dan masuk', ket: 'Pasang CLI dan masuk tanpa membuka terminal', ikon: 'colokan', siap: () => {}, langkah: [
+      { sasaran: () => $('kelola-ai'), judul: 'Klik Kelola AI', teks: 'Semua AI diatur dari sini: pasang, masuk, tambah, dan lepas.', sampai: () => Boolean(diLembar('.kelola')) },
+      { sasaran: () => diLembar('.kelola li[data-ai]'), judul: 'Lihat statusnya', teks: 'Tiap AI menunjukkan apakah sudah terpasang dan sudah masuk. Kalau belum, tombolnya ada di sebelah kanan.' },
+      { sasaran: () => diLembar('.katalog .kelola button'), judul: 'Klik Tambah', teks: 'CLI-nya langsung diunduh dari pembuatnya. Di sini hanya contoh, jadi tidak ada yang dipasang.', sampai: () => lat().layanan.some((a) => a.id === 'contoh') },
+      { sasaran: () => tombolBerisi(diLembar('[data-ai="contoh"]'), 'Masuk') ?? diLembar('[data-ai="contoh"]'), judul: 'Tunggu, lalu klik Masuk', teks: 'Setelah terpasang, tombol Masuk muncul. Halaman resmi pembuatnya terbuka di browser, jadi kata sandimu tidak pernah lewat dashboard.', sampai: () => { const a = lat().layanan.find((x) => x.id === 'contoh'); return Boolean(a?.masuk || a?.proses?.jenis === 'masuk'); }, lakukan: () => tombolBerisi(diLembar('[data-ai="contoh"]'), 'Masuk')?.click() },
+      { sasaran: () => diLembar('[data-ai="contoh"]'), judul: 'Siap dipakai', teks: 'Setelah kamu masuk, AI itu mendapat jendelanya sendiri dan ikut muncul di pilihan tugas.', usai: () => lembar.close() },
+    ] },
     { id: 'sesi', nama: 'Sesi baru dan riwayat', ket: 'Ganti topik tanpa kehilangan percakapan', ikon: 'riwayat', siap: () => { lat().kabar(satu(), { jenis: 'anda', teks: 'Jelaskan alur login' }); lat().kabar(satu(), { jenis: 'ai', teks: 'Ini jawaban contoh dari percakapan lama.' }); }, langkah: [
       { panel: satu, sasaran: () => k().baru, judul: 'Klik ikon pensil', teks: 'Mulai sesi baru setiap ganti topik, karena percakapan panjang dibaca ulang di setiap perintah. Mengetik /clear hasilnya sama.', sampai: () => !lat().ruang.get(satu()).pesan.length },
       { panel: satu, sasaran: () => k().akar.querySelector('.alat-kanan button'), judul: 'Klik ikon jam', teks: 'Percakapan tadi tidak hilang. Ia pindah ke riwayat.', sampai: () => Boolean(diLembar('.deret')) },
@@ -86,7 +93,8 @@ const MASALAH = [
   ['Kuota akun habis', 'Pilih AI lain di kartu tugas, lalu klik Ambil alih. AI itu melanjutkan dari file yang sudah dibuat.'],
   ['Gagal digabung karena bentrok', 'Dua tugas mengubah baris yang sama. Branch utama tidak berubah. Pilih AI di kartu tugasnya, lalu klik Setujui, bereskan.'],
   ['Tertulis "Belum bisa digabung"', 'Sebabnya tertulis di kartu, misalnya ada perubahanmu yang belum di-commit di folder utama. Bereskan itu dulu, lalu klik Coba gabungkan lagi.'],
-  ['Copilot belum login', 'Buka terminal, jalankan copilot login, lalu ikuti petunjuk di browser. Setelah itu muat ulang halaman ini.'],
+  ['Tertulis "Belum masuk" atau "Belum terpasang"', 'Klik Kelola AI di menu atas, lalu Pasang atau Masuk di baris AI itu.'],
+  ['Browser tidak terbuka saat masuk', 'Klik Buka halaman masuk di baris AI itu. Kalau halamannya memberi kode, tempel di kolom Kode.'],
   ['Proyek saya tidak muncul', 'Klik Pasang di proyek lain di menu atas.'],
 ];
 const PINTASAN = [['Alt + 1', 'Jendela Tugas'], ['Alt + 2 dan seterusnya', 'Jendela AI sesuai urutan di Dock'], ['Alt + T', 'Tugas baru'], ['/', 'Daftar perintah dan skill'], ['/btw', 'Tanya sampingan'], ['Enter', 'Kirim perintah'], ['Shift + Enter', 'Baris baru'], ['Esc', 'Tutup lembar atau akhiri panduan']];

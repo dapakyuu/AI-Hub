@@ -1,5 +1,6 @@
 import { $, el, ikon, rapikan, ribu, simpanan, tombol, tombolIkon } from './alat.js';
 import { bukaPanduan, mulaiBab } from './panduan.js';
+import { bukaKelola } from './kelola.js';
 import { buatLatihan } from './tur.js';
 
 let latihan = null; // server tiruan selama panduan berjalan
@@ -67,15 +68,16 @@ function kabari(judul, teks, id) {
 
 const LOGO = { claude: '/gambar/claude.png', codex: '/gambar/codex.png', copilot: '/gambar/copilot.png' };
 // Ikon aplikasi: logo asli tiap AI, dengan angka untuk akun kedua dan seterusnya.
-function ikonApp(id) {
+function ikonApp(id, baru) {
   if (id === 'papan' || id === 'panduan') return el('span', { className: 'app', 'data-rona': id, ariaHidden: 'true' }, ikon(id === 'papan' ? 'tugas' : 'buku'));
-  const urut = awal.ai.findIndex((a) => a.id === id), ai = awal.ai[urut], angka = ai?.nama.match(/\d+$/)?.[0];
-  const logo = LOGO[ai?.jenis];
+  const ditemukan = awal.ai.findIndex((a) => a.id === id), ai = awal.ai[ditemukan] ?? baru, urut = ditemukan < 0 ? awal.ai.length : ditemukan, angka = ai?.nama.match(/\d+$/)?.[0];
+  const logo = LOGO[ai?.jenis] ?? (ai?.ikon ? `/api/ikon?${new URLSearchParams({ ai: ai.id })}` : undefined);
   return el('span', { className: `app${logo ? ` logo ${ai.jenis}` : ''}`, 'data-rona': ai ? urut % 4 : 'papan', ariaHidden: 'true' }, logo ? el('img', { src: logo, alt: '', width: 44, height: 44, draggable: false }) : ikon('kotak'), angka ? el('i', {}, angka) : null);
 }
 const namaAI = (id) => (id === 'user' ? 'Kamu' : kolom.get(id)?.ai.nama ?? (id ? id[0].toUpperCase() + id.slice(1) : ''));
 const oleh = (id, teks) => el('span', { className: 'oleh' }, kolom.has(id) ? ikonApp(id) : null, teks);
-const tersedia = () => [...kolom.values()].filter((k) => k.ai.tersedia);
+const siap = (ai) => ai.tersedia && ai.masuk !== false;
+const tersedia = () => [...kolom.values()].filter((k) => siap(k.ai));
 const pilihanAI = (label, nilai, onchange) => {
   const s = el('select', { ariaLabel: label, onchange }, tersedia().map((k) => el('option', { value: k.ai.id }, k.ai.nama)));
   if (nilai) s.value = nilai;
@@ -174,9 +176,9 @@ class Kolom {
     this.wadahAntre = el('div', { className: 'antrean', hidden: true });
     const kotak = el('div', {
       className: 'kotak',
-      ondragover: (e) => { if (ai.tersedia && e.dataTransfer.types.includes('Files')) { e.preventDefault(); kotak.classList.add('seret'); } },
+      ondragover: (e) => { if (siap(ai) && e.dataTransfer.types.includes('Files')) { e.preventDefault(); kotak.classList.add('seret'); } },
       ondragleave: () => kotak.classList.remove('seret'),
-      ondrop: (e) => { e.preventDefault(); kotak.classList.remove('seret'); if (ai.tersedia) this.aman(() => this.tambahGambar([...e.dataTransfer.files])); },
+      ondrop: (e) => { e.preventDefault(); kotak.classList.remove('seret'); if (siap(ai)) this.aman(() => this.tambahGambar([...e.dataTransfer.files])); },
     }, this.wadahLampiran, this.teks, el('div', { className: 'alat-tulis' }, this.lampir, this.tombolSamping, this.pilihBerkas, this.mode, this.model, this.effort, el('div', { className: 'kirim-kanan' }, this.henti, this.kirim)));
     this.form = el('form', { className: 'tulis', 'data-tur': urut ? null : 'tulis', onsubmit: (e) => { e.preventDefault(); this.aman(() => this.perintah()); } },
       this.wadahAntre, el('label', { className: 'nama', htmlFor: idTulis }, `Perintah untuk ${ai.nama}`), el('div', { className: 'bingkai-tulis' }, this.menu, kotak), this.pesanGalat);
@@ -184,9 +186,11 @@ class Kolom {
       el('header', { className: 'bilah', 'data-tur': urut ? null : 'bilah' }, lampu(ai.id), ikonApp(ai.id), el('div', { className: 'nama-ai' }, el('h2', {}, ai.nama), this.keadaan), this.keping,
         el('div', { className: 'alat-kanan' }, tombolIkon('riwayat', `Riwayat ${ai.nama}`, () => bukaRiwayat(this)), this.baru)),
       this.obrolan, this.buatSamping(), this.form, ciutan(ai.id, ai.nama));
-    if (!ai.tersedia) for (const x of [this.teks, this.kirim, this.lampir, this.tombolSamping]) x.disabled = true;
+    this.aturSiap();
     setInterval(() => { if (this.jalan) this.tulisKeadaan(); }, 1000);
   }
+
+  aturSiap() { for (const x of [this.teks, this.kirim, this.lampir, this.tombolSamping]) x.disabled = !siap(this.ai); }
 
   async aman(fn, galat = this.pesanGalat) {
     galat.hidden = true;
@@ -243,7 +247,8 @@ class Kolom {
 
   // Model, effort, dan perintah ditanyakan ke CLI-nya, jadi selalu sesuai versi yang terpasang dan akunnya.
   async muatMampu() {
-    if (!this.ai.tersedia) { this.model.hidden = true; return; }
+    this.model.hidden = !siap(this.ai); if (this.model.hidden) this.effort.hidden = true;
+    if (this.model.hidden) return;
     const untuk = this.mampuUntuk = proyek;
     this.mampu = null; this.galatMampu = null;
     try {
@@ -259,7 +264,7 @@ class Kolom {
       if (untuk !== this.mampuUntuk) return;
       this.galatMampu = e.message;
       this.model.replaceChildren(el('option', { value: '' }, 'Model bawaan'));
-      if (/belum login/.test(e.message)) this.aman(() => { throw e; });
+      if (/belum masuk/.test(e.message)) kabarAI([{ id: this.ai.id, terpasang: true, masuk: false }]);
     }
     this.model.disabled = false;
     if (!this.menu.hidden) this.gambarMenu();
@@ -269,7 +274,7 @@ class Kolom {
 
   gambarEffort() {
     const { model, bawaan } = this.mampu, pakai = model.find((m) => m.id === (this.model.value || bawaan.model)), daftar = (pakai ?? model[0])?.effort ?? [], simpan = simpanan.baca(`effort-${this.ai.id}`);
-    this.effort.hidden = !daftar.length;
+    this.effort.hidden = !daftar.length || !siap(this.ai);
     this.effort.replaceChildren(el('option', { value: '' }, bawaan.effort ? `Effort bawaan: ${bawaan.effort}` : 'Effort bawaan'), ...daftar.map((e) => el('option', { value: e }, `Effort ${e}`)));
     this.effort.value = daftar.includes(simpan) ? simpan : '';
   }
@@ -355,13 +360,14 @@ class Kolom {
   kosong() {
     this.simpul.clear(); this.menunggu.clear();
     const saran = (nama, label, teks) => tombol(nama, label, () => isiPerintah(this.ai.id, teks));
-    this.obrolan.replaceChildren(el('div', { className: 'kosong' }, ikonApp(this.ai.id), ...(this.ai.tersedia ? [
+    this.obrolan.replaceChildren(el('div', { className: 'kosong' }, ikonApp(this.ai.id), ...(siap(this.ai) ? [
       el('strong', {}, `${this.ai.nama} siap`), el('p', {}, 'Beri tugas dari jendela Tugas, tulis perintah di bawah, atau mulai dari sini:'),
       el('div', { className: 'saran' },
         saran('bagi', 'Pecah fitur jadi tugas', PECAH),
         saran('kotak', 'Ringkas isi proyek ini', 'Ringkas proyek ini dalam 5 poin: tujuannya, stack, struktur folder, cara menjalankan, dan cara test.'),
         saran('perisai', 'Cari penyebab bug', 'Cari penyebab bug berikut dan jelaskan dulu, jangan ubah kode: ')),
-    ] : [el('strong', {}, `${this.ai.nama} tidak ditemukan`), el('p', {}, 'Pasang CLI atau ekstensinya di komputer ini, lalu muat ulang halaman.')])));
+    ] : this.ai.tersedia ? [el('strong', {}, `${this.ai.nama} belum masuk`), el('p', {}, 'Masuk dengan akunmu di browser. Kata sandinya tidak pernah lewat dashboard ini.'), tombol('keluar', 'Masuk', () => kelola(this.ai.id), 'utama')]
+      : [el('strong', {}, `${this.ai.nama} belum terpasang`), el('p', {}, 'CLI resminya bisa dipasang dari sini, tanpa membuka terminal.'), tombol('tambah', 'Pasang', () => kelola(this.ai.id), 'utama')])));
     this.segarkan();
   }
 
@@ -440,7 +446,7 @@ class Kolom {
 
   tulisKeadaan() {
     const dtk = Math.max(0, Math.floor((Date.now() - this.sejak) / 1000));
-    const teks = this.menunggu.size ? 'Minta izin' : this.jalan ? 'Bekerja' : this.ai.tersedia ? '' : 'Tidak tersedia';
+    const teks = this.menunggu.size ? 'Minta izin' : this.jalan ? 'Bekerja' : siap(this.ai) ? '' : this.ai.tersedia ? 'Belum masuk' : 'Belum terpasang';
     if (this.keadaan.dataset.teks !== teks) { this.keadaan.dataset.teks = teks; this.keadaan.replaceChildren(teks, el('span', { ariaHidden: 'true' })); }
     this.keadaan.lastElementChild.textContent = this.jalan && !this.menunggu.size && this.sejak ? ` ${Math.floor(dtk / 60)}:${String(dtk % 60).padStart(2, '0')}` : '';
   }
@@ -498,7 +504,7 @@ const lingkup = { bukaLembar, buka, kolom, ai: () => tersedia().map((k) => k.ai)
 let sebelumLatihan;
 function masukLatihan() {
   lembar.close();
-  if (!proyek || !tersedia().length) { beritahu('Panduan butuh satu proyek dan satu AI yang terpasang.'); return false; }
+  if (!proyek || !tersedia().length) { beritahu('Panduan butuh satu proyek dan satu AI yang siap. Siapkan AI-nya lewat Kelola AI.'); return false; }
   arus?.close(); sambungan();
   sebelumLatihan = { jendela: { ...jendela }, tampil, tulisan: [...kolom.values()].map((k) => [k, k.teks.value]) };
   const opsi = el('option', { value: '' }, 'Proyek latihan');
@@ -765,6 +771,51 @@ function bukaPasang() {
 }
 $('tambah-proyek').addEventListener('click', bukaPasang);
 
+/* Kelola AI. Kolom baru atau yang dilepas perlu halaman dimuat ulang, dilakukan setelah lembarnya ditutup. */
+let muatNanti = false;
+function kabarAI(data) {
+  if (latihan) return;
+  for (const a of data) {
+    const k = kolom.get(a.id);
+    if (!k) { muatNanti = true; continue; }
+    const dulu = siap(k.ai);
+    if (a.terpasang) k.ai.tersedia = true;
+    if (a.masuk !== undefined) k.ai.masuk = a.masuk;
+    if (siap(k.ai) === dulu) continue;
+    k.aturSiap();
+    if (!k.simpul.size) k.kosong(); else k.segarkan();
+    if (proyek) { k.muatMampu(); gambarPapan(); }
+  }
+}
+const kelola = (fokus) => bukaKelola({ bukaLembar, beritahu, minta, kirimAksi, ikonApp, kabarAI, perluMuat: () => { if (!latihan) muatNanti = true; } }, typeof fokus === 'string' ? fokus : undefined);
+$('kelola-ai').addEventListener('click', kelola);
+const DRAF = 'ai-hub:draf';
+lembar.addEventListener('close', () => {
+  if (!muatNanti) return;
+  // Gambar yang belum terkirim tidak bisa dibawa melewati muat ulang, jadi user yang menentukan waktunya.
+  if ([...kolom.values()].some((k) => k.lampiran.length)) { beritahu('Muat ulang halaman setelah gambarnya terkirim untuk melihat perubahan daftar AI.'); return; }
+  sessionStorage.setItem(DRAF, JSON.stringify([...kolom].map(([id, k]) => [id, k.teks.value])));
+  location.reload();
+});
+function pulihkanDraf() {
+  let draf = [];
+  try { draf = JSON.parse(sessionStorage.getItem(DRAF) ?? '[]'); } catch { /* rusak: diabaikan */ }
+  sessionStorage.removeItem(DRAF);
+  for (const [id, teks] of draf) if (teks && kolom.has(id)) kolom.get(id).teks.value = teks;
+}
+// Status akun ditanyakan sekali saat halaman dibuka. Kalau belum ada AI yang siap, lembarnya langsung dibuka.
+async function periksaAI() {
+  for (let i = 0; i < 45; i += 1) {
+    if (latihan) { i -= 1; await new Promise((ok) => setTimeout(ok, 1000)); continue; }
+    const data = await minta('/api/layanan').catch(() => null);
+    if (!data) return;
+    kabarAI(data);
+    if (data.every((a) => !a.terpasang || a.masuk !== undefined)) break;
+    await new Promise((ok) => setTimeout(ok, 1500));
+  }
+  if (!tersedia().length && !lembar.open && !latihan) kelola();
+}
+
 let sapa = !simpanan.baca('panduan-2'); // panduan berjalan sendiri pada kunjungan pertama
 function sambung() {
   arus?.close();
@@ -772,7 +823,7 @@ function sambung() {
   const dengar = (jenis, fn) => arus.addEventListener(jenis, (e) => fn(JSON.parse(e.data)));
   dengar('awal', (d) => { sambungan(); papan = d.papan; for (const [id, r] of Object.entries(d.ruang)) kolom.get(id)?.isi(r); gambarPapan(); segarkanKunci(); segarkanToken();
     for (const k of kolom.values()) if (k.mampuUntuk !== proyek) k.muatMampu();
-    if (sapa && !Object.values(d.ruang).some((r) => r.jalan)) mulaiBab(lingkup, 'utama');
+    if (sapa && tersedia().length && !Object.values(d.ruang).some((r) => r.jalan)) mulaiBab(lingkup, 'utama');
     sapa = false; });
   dengar('papan', (d) => { papan = d; gambarPapan(); });
   dengar('gabung', (d) => { beritahu(d.pesan); if (d.bentrok) kabari(`Tugas ${d.id} bentrok`, d.pesan, 'papan'); });
@@ -807,5 +858,7 @@ try {
     for (const k of kolom.values()) k.akar.hidden = true;
     $('daftar').replaceChildren(el('div', { className: 'kosong' }, el('div', { className: 'pemandangan' }, [...kolom.keys()].map(ikonApp)), el('strong', {}, 'Belum ada proyek'), el('p', {}, 'Pilih folder proyek yang akan dikerjakan bersama oleh semua AI.'), tombol('folder', 'Pasang di proyek', bukaPasang, 'utama')));
   }
+  pulihkanDraf();
+  periksaAI();
   if (awal.proyek.length) simpanan.tulis('panduan-2', 'sudah');
 } catch (e) { sambungan(e.message); $('daftar').replaceChildren(); }

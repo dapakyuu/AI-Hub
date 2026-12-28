@@ -3,15 +3,16 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { jalankanCopilot, kemampuanCopilot } from './copilot.js';
-import { MERUSAK, bertanya, cariProgram, hapusPohon, lingkungan, potong, rumah, satuBaris } from './umum.js';
+import { jalankanACP, kemampuanACP, pakaiACP } from './acp.js';
+import { MERUSAK, bertanya, hapusPohon, lingkungan, potong, rumah, satuBaris, wajibProgram } from './umum.js';
 
-export { cariProgram, hentikanTanya } from './umum.js';
+export { hentikanTanya } from './umum.js';
 
 export function daftarBawaan() {
-  const claude = fs.readdirSync(rumah).filter((n) => /^\.claude\d*$/.test(n) && fs.existsSync(path.join(rumah, n, '.credentials.json'))).sort()
+  // Ketiganya selalu ditampilkan; yang belum terpasang bisa dipasang dari dashboard.
+  const claude = [...new Set(['.claude', ...fs.readdirSync(rumah).filter((n) => /^\.claude\d+$/.test(n) && fs.existsSync(path.join(rumah, n, '.credentials.json'))).sort()])]
     .map((n) => ({ id: n.slice(1), nama: n.replace(/^\.claude(\d*)$/, (_, d) => `Claude ${d}`.trim()), jenis: 'claude', ...(n === '.claude' ? {} : { config: path.join(rumah, n) }) }));
-  return [...claude, { id: 'codex', nama: 'Codex', jenis: 'codex' }, ...(cariProgram('copilot') ? [{ id: 'copilot', nama: 'Copilot', jenis: 'copilot' }] : [])];
+  return [...claude, { id: 'codex', nama: 'Codex', jenis: 'codex' }, { id: 'copilot', nama: 'Copilot', jenis: 'copilot' }];
 }
 
 const ribuan = (n) => Number(n ?? 0).toLocaleString('id-ID');
@@ -30,10 +31,9 @@ const gabungPerintah = (utama, lain) => [...utama.map((p) => ({ arg: '', tulis: 
 
 // Tanya-jawab JSON per baris dengan CLI, tanpa memanggil model, jadi tidak memakai token.
 function tanyaCLI(ai, proyek, arg, awal, terima) {
-  const program = ai.program ?? cariProgram(ai.jenis);
   return new Promise((ok, gagal) => {
-    if (!program) { gagal(new Error(`Program ${ai.nama} tidak ditemukan di komputer ini`)); return; }
-    const p = spawn(program, [...(ai.awalan ?? []), ...arg], { cwd: proyek, env: lingkungan(ai), windowsHide: true });
+    const { program, awalan } = wajibProgram(ai);
+    const p = spawn(program, [...awalan, ...arg], { cwd: proyek, env: lingkungan(ai), windowsHide: true });
     bertanya.add(p);
     const kirim = (o) => p.stdin.write(`${JSON.stringify(o)}\n`);
     let sisa = '';
@@ -67,9 +67,10 @@ export async function kemampuan(ai, proyek) {
       perintah: gabungPerintah(UTAMA_CLAUDE, (r.commands ?? []).map((c) => ({ nama: c.name, ket: satuBaris(c.description, 200), arg: satuBaris(c.argumentHint, 60), tulis: `/${c.name}` }))),
     };
   }
-  if (ai.jenis === 'copilot') {
-    const k = await kemampuanCopilot(ai, proyek);
-    return { ...k, perintah: gabungPerintah([...UTAMA, { nama: 'context', ket: 'Lihat apa saja yang mengisi konteks percakapan' }], k.perintah) };
+  if (pakaiACP(ai)) {
+    const k = await kemampuanACP(ai, proyek), copilot = ai.jenis === 'copilot';
+    // Di luar Copilot, /compact hanya ditawarkan kalau AI-nya memang punya.
+    return { ...k, perintah: gabungPerintah([...UTAMA.filter((u) => copilot || u.nama !== 'compact' || k.perintah.some((p) => p.nama === 'compact')), ...(copilot ? [{ nama: 'context', ket: 'Lihat apa saja yang mengisi konteks percakapan' }] : [])], k.perintah) };
   }
   const isi = {};
   return tanyaCLI(ai, proyek, ['app-server'], { id: 1, method: 'initialize', params: { clientInfo: { name: 'ai-hub', version: '1.0.0' } } }, (j, kirim, ok) => {
@@ -161,7 +162,7 @@ function buatSampingCodex({ sesi, proyek, teks, model, effort }, tulis, tutup) {
 const TANPA_ALAT = JSON.stringify({ disableAllHooks: false, hooks: { PreToolUse: [{ matcher: '*', hooks: [{ type: 'command', command: 'echo "Obrolan samping tidak memakai alat. Jawab langsung." >&2; exit 2' }] }] } });
 export function tanyaSamping({ teks, riwayat = [], latar = '', ...o }, kirim) {
   const soal = ['[Pertanyaan sampingan. Jawab singkat dan langsung dari konteks yang ada. Jangan memakai alat, jangan mengubah apa pun, dan jangan melanjutkan pekerjaan utama.]',
-    o.ai.jenis === 'copilot' && latar ? `Percakapan utama sejauh ini:\n${latar}` : '',
+    pakaiACP(o.ai) && latar ? `Percakapan utama sejauh ini:\n${latar}` : '',
     riwayat.length ? `Tanya jawab sampingan sebelumnya:\n${riwayat.join('\n')}` : '', `Pertanyaan: ${teks}`].filter(Boolean).join('\n\n');
   return jalankan({ ...o, teks: soal, samping: true }, { sesi() {}, izin() {}, izinBatal() {}, ...kirim });
 }
@@ -232,9 +233,8 @@ function ubahanClaude({ content, old_string: lama, new_string: baru, edits }) {
 // mode: auto (jalan sendiri, hanya yang merusak ditanyakan), plan (rencana dulu), manual (setiap perubahan ditanyakan).
 export function jalankan({ ai, proyek, teks, sesi, model, effort, mode = 'auto', gambar = [], samping = false }, kirim) {
   if (mode === 'plan' && !samping && ai.jenis !== 'claude' && !/^\/\w/.test(teks)) teks = `${RENCANA}\n\n${teks}`;
-  if (ai.jenis === 'copilot') return jalankanCopilot({ ai, proyek, teks, sesi, model, effort, mode, gambar, samping }, kirim);
-  const program = ai.program ?? cariProgram(ai.jenis);
-  if (!program) throw new Error(`Program ${ai.nama} tidak ditemukan di komputer ini`);
+  if (pakaiACP(ai)) return jalankanACP({ ai, proyek, teks, sesi, model, effort, mode, gambar, samping }, kirim);
+  const { program, awalan } = wajibProgram(ai);
   const claude = ai.jenis === 'claude';
   // Dibaca sebelum proses dinyalakan, supaya berkas yang hilang tidak meninggalkan proses menggantung.
   const isi = claude && gambar.length ? [...gambar.map((g) => ({ type: 'image', source: { type: 'base64', media_type: g.tipe, data: fs.readFileSync(g.berkas, 'base64') } })), { type: 'text', text: teks }] : teks;
@@ -246,7 +246,13 @@ export function jalankan({ ai, proyek, teks, sesi, model, effort, mode = 'auto',
       ...(fs.existsSync(mcp) ? ['--mcp-config', mcp] : []), ...(samping ? [] : ['--allowedTools', 'mcp__ai-hub']), '--disallowedTools', 'AskUserQuestion',
       ...(model ? ['--model', model] : []), ...(effort ? ['--effort', effort] : []), ...(sesi ? ['--resume', sesi] : [])]
     : ringkas || samping || manual ? ['app-server'] : ['exec', '--json', '--sandbox', mode === 'plan' ? 'read-only' : 'workspace-write', ...(model ? ['-m', model] : []), ...(effort ? ['-c', `model_reasoning_effort="${effort}"`] : []), ...(sesi ? ['resume'] : []), ...gambar.map((g) => `--image=${g.berkas}`), ...(sesi ? [sesi] : []), '-'];
-  const p = spawn(program, [...(ai.awalan ?? []), ...arg], { cwd: proyek, env: lingkungan(ai), windowsHide: true });
+  // Codex mengabaikan .codex/config.toml di proyek yang belum dipercaya akunnya, jadi hub diserahkan lengkap.
+  if (ai.jenis === 'codex' && !samping) {
+    let hub;
+    try { hub = JSON.parse(fs.readFileSync(path.join(proyek, '.mcp.json'), 'utf8')).mcpServers['ai-hub']; } catch { /* hub belum dipasang di folder ini */ }
+    if (typeof hub?.command === 'string') arg.splice(1, 0, ...[['command', JSON.stringify(hub.command)], ['args', JSON.stringify(hub.args ?? [])], ['env', `{AI_HUB_NAMA=${JSON.stringify(ai.id)}}`], ['tool_timeout_sec', '600']].flatMap(([k, v]) => ['-c', `mcp_servers.ai-hub.${k}=${v}`]));
+  }
+  const p = spawn(program, [...awalan, ...arg], { cwd: proyek, env: lingkungan(ai), windowsHide: true });
   const balas = (id, response) => p.stdin.write(`${JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: id, response } })}\n`);
   const menunggu = new Map();
   let sisa = '', galat = '', beres = false, dihentikan = false, adaGalat = false, tutup = false;

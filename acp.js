@@ -1,16 +1,16 @@
-// Copilot CLI lewat Agent Client Protocol (JSON-RPC, satu pesan per baris).
+// Copilot dan AI lain yang ditambahkan dari dashboard, lewat Agent Client Protocol (JSON-RPC, satu pesan per baris).
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { MERUSAK, bertanya, cariProgram, hapusPohon, lingkungan, potong, satuBaris } from './umum.js';
+import { MERUSAK, bertanya, hapusPohon, lingkungan, potong, satuBaris, wajibProgram } from './umum.js';
 
-const BELUM_LOGIN = 'Copilot belum login. Buka terminal, jalankan "copilot login", lalu muat ulang halaman ini.';
+export const pakaiACP = (ai) => ai.jenis === 'copilot' || ai.jenis === 'acp';
+const belumMasuk = (ai) => Object.assign(new Error(`${ai.nama} belum masuk. Klik "Kelola AI" di menu atas, lalu Masuk.`), { belumMasuk: true });
 
-function sambung(ai, proyek, arg, { kabar, minta: diminta }) {
-  const program = ai.program ?? cariProgram(ai.jenis);
-  if (!program) throw new Error(`Program ${ai.nama} tidak ditemukan di komputer ini`);
-  const p = spawn(program, [...(ai.awalan ?? []), '--acp', '--no-auto-update', ...arg], { cwd: proyek, env: lingkungan(ai), windowsHide: true });
+export function sambung(ai, proyek, arg, { kabar = () => {}, minta: diminta = () => {} } = {}) {
+  const { program, awalan } = wajibProgram(ai);
+  const p = spawn(program, [...awalan, ...(ai.jenis === 'copilot' ? ['--acp', '--no-auto-update', ...arg] : ai.arg ?? [])], { cwd: proyek, env: lingkungan(ai), windowsHide: true });
   const janji = new Map();
   let nomor = 0, sisa = '', galat = '', mati = null;
   const tulis = (o) => p.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...o })}\n`);
@@ -33,12 +33,12 @@ function sambung(ai, proyek, arg, { kabar, minta: diminta }) {
       else if (janji.has(j.id)) {
         const { ok, gagal } = janji.get(j.id);
         janji.delete(j.id);
-        if (j.error) gagal(new Error(j.error.code === -32000 ? BELUM_LOGIN : j.error.data?.message ?? j.error.message)); else ok(j.result ?? {});
+        if (j.error) gagal(j.error.code === -32000 ? belumMasuk(ai) : new Error(j.error.data?.message ?? j.error.message ?? 'Galat tanpa keterangan')); else ok(j.result ?? {});
       }
     } catch (e) { if (!(e instanceof SyntaxError || e instanceof TypeError)) throw e; }
   });
   const minta = (method, params) => new Promise((ok, gagal) => { if (mati) { gagal(mati); return; } janji.set(++nomor, { ok, gagal }); tulis({ id: nomor, method, params }); });
-  return { p, tulis, minta, mulai: () => minta('initialize', { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: 'ai-hub', version: '1.0.0' } }) };
+  return { p, tulis, minta, mulai: (mampu = {}) => minta('initialize', { protocolVersion: 1, clientCapabilities: mampu, clientInfo: { name: 'ai-hub', version: '1.0.0' } }) };
 }
 
 // Copilot hanya membaca .mcp.json di folder yang sudah dipercaya, jadi hub diserahkan langsung ke sesinya.
@@ -50,12 +50,19 @@ function mcpProyek(ai, proyek) {
     : { name, command: m.command, args: m.args ?? [], env: pasangan({ ...m.env, ...(name === 'ai-hub' ? { AI_HUB_NAMA: ai.id } : {}) }) }));
 }
 
-const opsi = (buka, kategori) => (buka.configOptions ?? []).find((o) => o.category === kategori);
+// Bentuk lama protokolnya memisahkan mode dan model dari configOptions.
+function opsi(buka, kategori) {
+  const o = (buka.configOptions ?? []).find((x) => x.category === kategori);
+  if (o) return o;
+  if (kategori === 'mode' && buka.modes) return { lama: ['session/set_mode', 'modeId'], currentValue: buka.modes.currentModeId, options: (buka.modes.availableModes ?? []).map((m) => ({ value: m.id, name: m.name })) };
+  if (kategori === 'model' && buka.models) return { lama: ['session/set_model', 'modelId'], currentValue: buka.models.currentModelId, options: (buka.models.availableModels ?? []).map((m) => ({ value: m.modelId, name: m.name })) };
+  return undefined;
+}
 const pilihan = (o) => [...new Map((o?.options ?? []).flatMap((x) => x.options ?? [x]).map((x) => [x.value, x])).values()];
 // Pengaturan terminal, atau yang mematikan permintaan izin, tidak ditawarkan di menu dashboard.
 const SEMBUNYI = new Set(['add-dir', 'allow-all', 'permissions', 'autopilot', 'chronicle', 'cwd', 'env', 'escalate', 'every', 'after', 'index', 'list-dirs', 'mcp', 'memory', 'model', 'plugin', 'rename', 'remove-dir', 'remote', 'reset-allowed-tools', 'sandbox', 'session', 'share', 'subconscious']);
 
-export async function kemampuanCopilot(ai, proyek) {
+export async function kemampuanACP(ai, proyek) {
   let perintah = [];
   const s = sambung(ai, proyek, [], { kabar: (u) => { if (u.sessionUpdate === 'available_commands_update') perintah = u.availableCommands; }, minta: () => {} });
   bertanya.add(s.p);
@@ -99,10 +106,44 @@ function perintahBiasa({ kind, rawInput: r }) {
 
 const NAMA_ALAT = { edit: 'Ubah file', delete: 'Hapus file', execute: 'Perintah', read: 'Baca', search: 'Cari', fetch: 'Buka web' };
 
+// AI selain Copilot: bentuk permintaannya beragam, jadi hanya yang jelas-jelas biasa yang diloloskan.
+const milikHub = (t) => !['edit', 'delete', 'move', 'execute'].includes(t.kind) && !teksPerintah(t) && !t.locations?.length && !beda(t).length && !jalurIsian(t.rawInput).length && /ai[-_]?hub/i.test(t.title ?? '') && /(ambil_tugas|selesai_tugas|catat_keputusan|buat_tugas|baca_konteks)/.test(t.title);
+const beda = (t) => (t.content ?? []).filter((c) => c.type === 'diff');
+const teksPerintah = ({ rawInput: r }) => { const c = r?.command ?? r?.cmd; return Array.isArray(c) ? c.join(' ') : typeof c === 'string' ? c : ''; };
+function diDalam(proyek, f) {
+  const r = path.relative(nyata(proyek), nyata(path.resolve(proyek, f)));
+  return !r.startsWith('..') && !path.isAbsolute(r) && !r.includes(':');
+}
+// Satu patch bisa menyentuh beberapa berkas, jadi semua tujuannya ikut dihitung.
+const semuaTeks = (x) => (typeof x === 'string' ? [x] : x && typeof x === 'object' ? Object.values(x).flatMap(semuaTeks) : []);
+const tujuanPatch = (t) => semuaTeks(t.rawInput).flatMap((s) => [...s.matchAll(/^(?:\+\+\+ (?:b\/)?|--- (?:a\/)?(?!\/dev\/null)|(?:rename|copy) (?:from|to) |\*\*\* (?:Update File|Add File|Delete File|Move to): )([^\t\r\n]+)/gm)].map((m) => m[1]));
+// Isian yang bernama jalur berkas, supaya tidak bergantung pada lokasi yang disebut AI-nya saja.
+const jalurIsian = (x) => (x && typeof x === 'object' ? Object.entries(x).flatMap(([k, v]) => (typeof v === 'string' ? (/^(file|source|target|.*(path|file_?name|dir|directory|cwd|uri|url|destination))$/i.test(k) && v ? [v] : []) : jalurIsian(v))) : []);
+const LUAR = /(\$(env:|\{)?|%)(HOME|USERPROFILE|HOMEPATH|HOMEDRIVE|(LOCAL)?APPDATA|TE?MP|TMPDIR|PUBLIC|ProgramData|ProgramFiles|SystemRoot|windir|OneDrive|XDG_\w+)\b|homedir|expanduser|Path\.home|process\.env|os\.environ|GetFolderPath/i;
+function biasaUmum(proyek, t) {
+  const berkas = [...(t.locations ?? []), ...beda(t)].map((x) => x.path).concat(tujuanPatch(t), jalurIsian(t.rawInput)).filter((f) => typeof f === 'string');
+  if (t.kind !== 'execute' && teksPerintah(t)) return false;
+  if (t.kind === 'edit') return berkas.length > 0 && !/dev\/null|\*\*\* Delete File|"(delete|remove)/i.test(JSON.stringify(t.rawInput ?? '')) && berkas.every((f) => diDalam(proyek, f) && !PENGATURAN.test(path.relative(nyata(proyek), nyata(path.resolve(proyek, f)))));
+  if (t.kind === 'read' || t.kind === 'search') return berkas.length > 0 && berkas.every((f) => diDalam(proyek, f));
+  const c = teksPerintah(t);
+  if (t.kind !== 'execute' || !c || MERUSAK.test(`${c}\n${t.title ?? ''}\n${JSON.stringify(t.rawInput)}`) || SEBUT_PENGATURAN.test(c) || LUAR.test(c)) return false;
+  const cwd = t.rawInput.cwd ?? t.rawInput.workdir ?? t.rawInput.directory;
+  if (cwd && !diDalam(proyek, String(cwd))) return false;
+  // Jalur mutlak, ~, dan .. harus tetap menunjuk ke dalam proyek.
+  return (c.match(/(?<![\w/\\:.])(~|[A-Za-z]:[\\/]|\/(?!dev\/null)|\.\.(?=[\\/\s]|$))[^\s'"|;&<>]*/g) ?? []).every((f) => !f.startsWith('~') && diDalam(proyek, f));
+}
+const ubahanUmum = (t) => beda(t).map((d) => [...(d.oldText ? d.oldText.split('\n').map((b) => `-${b}`) : []), ...String(d.newText ?? '').split('\n').map((b) => `+${b}`)].join('\n')).join('\n\n');
+// Mode milik AI-nya yang paling dekat. Mode yang mematikan permintaan izin tidak pernah dipilih.
+function cariMode(buka, mode) {
+  const semua = pilihan(opsi(buka, 'mode')).map((m) => m.value), cari = (...pola) => pola.map((p) => semua.find((v) => p.test(v))).find(Boolean);
+  return mode === 'plan' ? cari(/#plan$/, /^plan$/i, /plan/i, /read-?only/i, /^ask$/i) : cari(/#agent$/, /^default$/i, /^(agent|code|build|normal|manual)$/i);
+}
+
 // samping: sesi baru tanpa alat, karena Copilot belum bisa mencabangkan sesi yang ada.
-export function jalankanCopilot({ ai, proyek, teks, sesi, model, effort, mode = 'auto', gambar = [], samping = false }, kirim) {
+export function jalankanACP({ ai, proyek, teks, sesi, model, effort, mode = 'auto', gambar = [], samping = false }, kirim) {
   const isi = [...gambar.map((g) => ({ type: 'image', mimeType: g.tipe, data: fs.readFileSync(g.berkas, 'base64') })), { type: 'text', text: teks }];
   const menunggu = new Map(), diizinkan = new Set(), ringkas = /^\/compact\b/.test(teks);
+  const copilot = ai.jenis === 'copilot';
   let aktif = false, dihentikan = false, id = null, jawaban = '', idJawaban = null, pakai = model;
   const curahkan = () => { if (jawaban.trim()) kirim.pesan(ringkas ? { jenis: 'info', teks: 'Percakapan diringkas.' } : { jenis: 'ai', teks: jawaban }); jawaban = ''; };
 
@@ -115,46 +156,52 @@ export function jalankanCopilot({ ai, proyek, teks, sesi, model, effort, mode = 
       } else if (u.sessionUpdate === 'tool_call') {
         curahkan();
         const r = u.rawInput, patch = typeof r === 'string' ? r.match(/^\*\*\* \w+ File: (.+)$/m)?.[1] : null;
-        kirim.pesan({ jenis: 'alat', nama: NAMA_ALAT[u.kind] ?? 'Alat', teks: satuBaris(patch ?? r?.command ?? r?.path ?? u.title) });
+        kirim.pesan({ jenis: 'alat', nama: NAMA_ALAT[u.kind] ?? 'Alat', teks: satuBaris(patch ?? (teksPerintah(u) || (r?.path ?? u.title))) });
       }
     },
     minta(nomor, { toolCall, options }) {
       const pilih = (...jenis) => options.find((o) => jenis.includes(o.kind))?.optionId;
       const jawab = (optionId) => s.tulis({ id: nomor, result: { outcome: optionId ? { outcome: 'selected', optionId } : { outcome: 'cancelled' } } });
       if (samping) { jawab(pilih('reject_once', 'reject_always')); return; }
+      if (!copilot && milikHub(toolCall) && pilih('allow_once')) { jawab(pilih('allow_once')); return; }
       const kunci = crypto.randomUUID(), r = toolCall.rawInput ?? {}, sekali = pilih('allow_once');
       // "Izinkan sampai selesai" diingat di sini saja: pilihan "selalu" milik Copilot bisa tersimpan untuk sesi lain.
-      const perintah = toolCall.kind === 'execute' && pilih('allow_always') && Array.isArray(r.commands) ? r.commands : [];
-      const aman = mode === 'auto' && (ubahanBiasa(proyek, toolCall) || perintahBiasa(toolCall));
+      // Yang merusak tidak pernah diingat, dan AI selain Copilot hanya diingat untuk perintah yang persis sama.
+      const lengkap = teksPerintah(toolCall), perintah = toolCall.kind !== 'execute' || MERUSAK.test(lengkap) ? [] : copilot ? (pilih('allow_always') && Array.isArray(r.commands) ? r.commands.filter((c) => !MERUSAK.test(c)).length === r.commands.length ? r.commands : [] : []) : lengkap ? [lengkap] : [];
+      const aman = mode === 'auto' && (copilot ? ubahanBiasa(proyek, toolCall) || perintahBiasa(toolCall) : biasaUmum(proyek, toolCall));
       if (sekali && (aman || (perintah.length && perintah.every((c) => diizinkan.has(c))))) { jawab(sekali); return; }
       curahkan();
       menunggu.set(kunci, (putusan) => {
         if (putusan === 'terus') perintah.forEach((c) => diizinkan.add(c));
-        jawab(putusan === 'tolak' ? pilih('reject_once', 'reject_always') : sekali);
+        jawab(putusan === 'tolak' ? pilih('reject_once', 'reject_always') : sekali ?? pilih('allow_always'));
       });
-      kirim.izin({ id: kunci, nama: NAMA_ALAT[toolCall.kind] ?? 'Alat', teks: r.command ?? (r.fileName && `${toolCall.title}: ${r.fileName}`) ?? r.path ?? r.url ?? (typeof r === 'string' ? r : toolCall.title), alasan: r.description ?? '', ubahan: potong(typeof r.diff === 'string' ? r.diff : ''), bisaTerus: perintah.length > 0 });
+      kirim.izin({ id: kunci, nama: NAMA_ALAT[toolCall.kind] ?? 'Alat', teks: teksPerintah(toolCall) || ((r.fileName && `${toolCall.title}: ${r.fileName}`) ?? r.path ?? r.url ?? (typeof r === 'string' ? r : toolCall.title) ?? 'Tanpa keterangan'), alasan: typeof r.description === 'string' ? r.description : '', ubahan: potong(typeof r.diff === 'string' ? r.diff : ubahanUmum(toolCall)), bisaTerus: perintah.length > 0 });
     },
   });
 
   (async () => {
-    await s.mulai();
-    const dasar = { cwd: proyek, mcpServers: samping ? [] : mcpProyek(ai, proyek) };
-    const buka = sesi && !samping ? await s.minta('session/load', { sessionId: sesi, ...dasar }) : await s.minta('session/new', dasar);
-    id = buka.sessionId ?? sesi;
+    const { agentCapabilities: bisa = {} } = await s.mulai();
+    if (gambar.length && !copilot && !bisa.promptCapabilities?.image) throw new Error(`${ai.nama} belum bisa membaca gambar.`);
+    const dasar = { cwd: proyek, mcpServers: samping ? [] : mcpProyek(ai, proyek) }, lanjut = sesi && !samping && (copilot || bisa.loadSession);
+    if (sesi && !samping && !lanjut) kirim.pesan({ jenis: 'info', teks: `${ai.nama} tidak bisa melanjutkan sesi lama, jadi ini dimulai dari awal.` });
+    const buka = lanjut ? await s.minta('session/load', { sessionId: sesi, ...dasar }) : await s.minta('session/new', dasar);
+    id = buka.sessionId ?? (lanjut ? sesi : undefined);
     if (!samping) kirim.sesi(id);
     // Sesi lama mengingat mode terakhirnya, jadi mode selalu dipasang ulang.
-    const sesuai = pilihan(opsi(buka, 'mode')).find((m) => m.value.endsWith(mode === 'plan' ? '#plan' : '#agent'))?.value;
+    const sesuai = cariMode(buka, samping && !copilot ? 'plan' : mode);
     for (const [kategori, value] of [['mode', sesuai], ['model', model], ['thought_level', effort]]) {
       const o = opsi(buka, kategori);
-      if (value && o && o.currentValue !== value) await s.minta('session/set_config_option', { sessionId: id, configId: o.id, value });
+      if (!value || !o || o.currentValue === value) continue;
+      if (o.lama) await s.minta(o.lama[0], { sessionId: id, [o.lama[1]]: value });
+      else await s.minta('session/set_config_option', { sessionId: id, configId: o.id, value });
     }
     kirim.model?.(pakai ??= opsi(buka, 'model')?.currentValue);
     if (dihentikan) return true;
     aktif = true;
     const { stopReason, usage: u } = await s.minta('session/prompt', { sessionId: id, prompt: isi });
     curahkan();
-    if (u) kirim.token(Math.max(0, u.inputTokens - (u.cachedReadTokens ?? 0)), u.cachedReadTokens ?? 0, u.outputTokens);
-    const sebab = { refusal: 'Copilot menolak permintaan ini.', max_tokens: 'Jawaban terpotong karena mencapai batas token.', max_turn_requests: 'Berhenti karena mencapai batas langkah.' }[stopReason];
+    if (u) kirim.token(Math.max(0, (u.inputTokens ?? 0) - (u.cachedReadTokens ?? 0)), u.cachedReadTokens ?? 0, u.outputTokens ?? 0);
+    const sebab = { refusal: `${ai.nama} menolak permintaan ini.`, max_tokens: 'Jawaban terpotong karena mencapai batas token.', max_turn_requests: 'Berhenti karena mencapai batas langkah.' }[stopReason];
     if (sebab) kirim.pesan({ jenis: 'galat', teks: sebab });
     return !sebab;
   })().catch((e) => { curahkan(); if (!dihentikan) kirim.pesan({ jenis: 'galat', teks: e.message }); return false; }).then((lancar) => {

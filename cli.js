@@ -79,7 +79,8 @@ async function dashboard() {
   const config = bacaConfig(), alamat = `http://127.0.0.1:${config.port}/`;
   const buka = () => {
     if (folder === '--tanpa-buka') return;
-    if (process.platform === 'win32') spawn('rundll32', ['url.dll,FileProtocolHandler', alamat], { stdio: 'ignore', detached: true }).unref();
+    const [program, ...arg] = { win32: ['rundll32', 'url.dll,FileProtocolHandler'], darwin: ['open'] }[process.platform] ?? ['xdg-open'];
+    spawn(program, [...arg, alamat], { stdio: 'ignore', detached: true }).on('error', () => {}).unref();
   };
   const d = buatDashboard(config);
   try { await d.mulai(); } catch (e) {

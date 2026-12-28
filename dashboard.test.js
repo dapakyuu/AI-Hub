@@ -479,9 +479,9 @@ test('izin yang bentuknya rusak dijawab, dan izin di perintah berikutnya tidak t
   }
 });
 
-test('copilot: belum login dijelaskan', async () => {
+test('copilot: belum masuk dijelaskan', async () => {
   const ai = { id: 'copilot', nama: 'Copilot', jenis: 'copilot', program: palsu.program, awalan: [...palsu.awalan, '--tanpa-login'] };
-  await assert.rejects(kemampuan(ai, sini), /belum login.*copilot login/);
+  await assert.rejects(kemampuan(ai, sini), /belum masuk.*Kelola AI/);
 });
 
 test('/btw menjawab di samping tanpa menyentuh percakapan utama', async (t) => {

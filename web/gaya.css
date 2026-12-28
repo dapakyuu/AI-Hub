@@ -289,6 +289,25 @@ input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--aksen); 
 .pemberitahuan p { padding: 11px 14px; background: var(--kaca-tebal); border: 1px solid var(--garis); border-radius: 12px; box-shadow: var(--bayang); overflow-wrap: anywhere; }
 
 /* Panduan dan tur */
+.kelola { list-style: none; padding: 0; display: grid; gap: 6px; }
+.kelola li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px 12px; padding: 10px 12px; border: 1px solid var(--garis); border-radius: 10px; background: var(--isi); }
+.katalog .kelola li { grid-template-columns: minmax(0, 1fr) auto; }
+.kelola li > :only-child { grid-column: 1 / -1; }
+.kelola .app { --u: 34px; }
+.kelola a:not(.tombol) { color: var(--aksen); width: fit-content; }
+.kelola .baris { justify-content: flex-end; }
+.keterangan > * { display: block; }
+.kelola .proses, .kelola li > p { grid-column: 1 / -1; }
+.proses { display: grid; gap: 8px; padding-top: 8px; border-top: 1px solid var(--garis); }
+.proses .baris { justify-content: flex-start; }
+.proses progress { width: 100%; }
+.kode-masuk { padding: 4px 12px; border-radius: 7px; background: var(--cekung); font-size: 20px; font-weight: 650; letter-spacing: .06em; user-select: all; }
+.proses form { margin-top: 8px; }
+.katalog { display: grid; gap: 10px; margin-top: 10px; }
+.katalog details > :not(summary) { margin-top: 10px; }
+a.tombol { text-decoration: none; }
+.app.logo.acp { background: #fff; box-shadow: 0 1px 3px rgb(0 0 0 / .25); }
+.app.logo.acp img { width: 68%; height: 68%; }
 .daftar-bab { display: grid; gap: 6px; }
 .daftar-bab button { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--garis); border-radius: 10px; background: var(--isi); text-align: left; --u: 34px; }
 .daftar-bab button:hover { background: var(--isi-naik); border-color: var(--garis-kuat); }
@@ -311,6 +330,8 @@ kbd { padding: 1px 6px; border: 1px solid var(--garis-kuat); border-bottom-width
 .kepala-tur button { min-height: 26px; padding: 0 4px; border: 0; background: none; text-decoration: underline; }
 
 @media (max-width: 900px) {
+  .kelola li:not(.katalog li) { grid-template-columns: auto minmax(0, 1fr); }
+  .kelola li > .baris { grid-column: 1 / -1; justify-content: flex-start; flex-wrap: wrap; }
   .hanya-lebar { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .menu { padding: 2px 6px; gap: 2px; }
   .menu h1 { font-size: 0; gap: 0; margin: 0 4px; }

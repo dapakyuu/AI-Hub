@@ -3,8 +3,17 @@ import readline from 'node:readline';
 const arg = process.argv.slice(2), tulis = (o) => console.log(JSON.stringify(o));
 const nilai = (n) => (arg.includes(n) ? arg[arg.indexOf(n) + 1] : null);
 const jumlah = (n) => (n ? ` +${n} gambar` : '');
-const EFFORT = ['low', 'medium', 'high'], pakai = () => `[${nilai('--model') ?? nilai('-m') ?? '-'} ${nilai('--effort') ?? nilai('-c') ?? '-'}]`;
-if (arg.includes('--acp')) {
+const EFFORT = ['low', 'medium', 'high'], pakai = () => `[${nilai('--model') ?? nilai('-m') ?? '-'} ${nilai('--effort') ?? arg.find((a) => a.startsWith('model_reasoning_effort')) ?? '-'}]`;
+// Status masuk disimpan di berkas UJI_MASUK, supaya proses masuk bisa diuji tanpa akun.
+const { existsSync, writeFileSync } = await import('node:fs'), tanda = process.env.UJI_MASUK, sudahMasuk = () => !tanda || existsSync(tanda);
+if (/^(auth )?status$/.test(arg.join(' ')) || arg.join(' ') === 'login status') {
+  if (arg[0] === 'auth') console.log(JSON.stringify({ loggedIn: sudahMasuk() }, null, 2)); else { console.log(sudahMasuk() ? 'Logged in using ChatGPT' : 'Not logged in'); process.exitCode = sudahMasuk() ? 0 : 1; }
+} else if (arg.join(' ') === 'auth login') {
+  process.stdout.write("Opening browser to sign in…\nIf the browser didn't open, visit:\nhttps://masuk.example/oauth?state=x\nPaste code here if prompted > ");
+  for await (const b of readline.createInterface({ input: process.stdin })) { if (b === 'kode-benar#1') { writeFileSync(tanda, ''); process.exit(0); } console.error('Login failed: kode salah'); process.exit(1); }
+} else if (arg.join(' ') === 'login --device-code') {
+  console.log('To authenticate, visit https://github.example/login/device and enter code ABCD-1234'); setTimeout(() => { writeFileSync(tanda, ''); process.exit(0); }, 700);
+} else if (arg.includes('--acp')) {
   const pilih = { model: 'auto', effort: 'medium', mode: 'x#agent' }, samping = arg.includes('--available-tools=');
   const rpc = (o) => tulis({ jsonrpc: '2.0', ...o }), kabar = (update) => rpc({ method: 'session/update', params: { sessionId: 'cp-1', update } });
   const opsi = () => [{ id: 'mode', category: 'mode', currentValue: pilih.mode, options: ['x#agent', 'x#plan', 'x#autopilot'].map((value) => ({ value, name: value })) }, { id: 'model', category: 'model', currentValue: pilih.model, options: [{ value: 'auto', name: 'Auto' }, { value: 'auto', name: 'Auto' }, { value: 'gpt-6.2-sol', name: 'GPT-6.2-Sol' }] }, { id: 'effort', category: 'thought_level', currentValue: pilih.effort, options: EFFORT.map((e) => ({ value: e, name: e })) }];
@@ -18,9 +27,10 @@ if (arg.includes('--acp')) {
   const minta = (toolCall, ...lain) => ({ toolCall, options: ['allow_once', ...lain, 'reject_once'].map((k) => ({ optionId: k, kind: k })) });
   for await (const b of readline.createInterface({ input: process.stdin })) {
     const j = JSON.parse(b), p = j.params;
-    if (j.method === 'initialize') rpc({ id: j.id, result: {} });
+    if (j.method === 'initialize') rpc({ id: j.id, result: arg.includes('--umum') ? { agentCapabilities: { loadSession: !arg.includes('--tanpa-lanjut') }, authMethods: [{ id: 'api-key', name: 'API key' }, { id: 'akun', name: 'Masuk dengan akun' }] } : {} });
+    else if (j.method === 'authenticate') { writeFileSync(tanda, ''); rpc({ id: j.id, result: {} }); }
     else if (/^session\/(new|load)$/.test(j.method)) {
-      if (arg.includes('--tanpa-login')) { rpc({ id: j.id, error: { code: -32000, message: 'Authentication required' } }); continue; }
+      if (arg.includes('--tanpa-login') || !sudahMasuk()) { rpc({ id: j.id, error: { code: -32000, message: 'Authentication required' } }); continue; }
       mcp = p.mcpServers.map((m) => `${m.name}:${m.env.find((e) => e.name === 'AI_HUB_NAMA')?.value}`).join();
       if (j.method === 'session/load') { jenis = 'lanjut'; kabar({ sessionUpdate: 'agent_message_chunk', messageId: 'lama', content: { type: 'text', text: 'riwayat lama' } }); }
       kabar({ sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'allow-all', description: 'x' }, { name: 'compact', description: 'x' }, { name: 'review', description: 'Periksa perubahan', input: { hint: 'arahan' } }] });
@@ -32,7 +42,12 @@ if (arg.includes('--acp')) {
       if (teks === 'gantung') continue;
       if (/(^|\n)mode$/.test(teks)) { jawab(`${jenis}: ${teks} ${pilih.mode}`); jenis = 'lanjut'; continue; }
       if (teks === 'rusak') { rpc({ id: 0, method: 'session/request_permission', params: {} }); sisaIzin = []; continue; }
-      sisaIzin = { ubah: [ubah(`${process.cwd()}/a.txt`), ubah(`${process.cwd()}/a.txt`, '+++ b/dev/null'), ubah(`${process.cwd()}/../luar.txt`), ubah(`${process.cwd()}/.git/config`), ubah(`${process.cwd()}/a.txt`, '+++ b/a.txt\n+++ b/.git/config'), ubah(`${process.cwd()}/a.txt`, 'rename from a.txt\nrename to ../x'), ubah(`${process.cwd()}/.mcp.json::$DATA`), ubah(`${process.cwd()}/tautan/x.txt`)], hapus: [jalan('Remove-Item')], baca: [minta({ kind: 'execute', title: 'x', rawInput: { command: "git -C 'x/.git' status", commands: ['git status'] } }), minta({ kind: 'execute', title: 'x', rawInput: { command: 'Set-Content .mcp.json x', commands: ['Set-Content'] } })], terus: [jalan('npm test'), jalan('npm test'), jalan('npm test', 'Remove-Item')] }[teks] ?? [];
+      const e = (o, kind = 'edit') => minta({ kind, title: 'x', locations: [{ path: 'a.txt' }], ...o }), x = (command, lain) => minta({ kind: 'execute', title: 'x', rawInput: { command, ...lain } });
+      const nakal = [x('npx rimraf sub'), x("[IO.File]::Delete('a.txt')"), x('echo x > $HOME/a'), x('echo x > %USERPROFILE%/a'), x('Set-Content $env:APPDATA/a x'), x('node -e "f(process.env.X)"'), x('cat ../x'), x('ls', { cwd: '..' }), x('npm test > C:/x'),
+        e({ rawInput: { path: '../l.txt' } }, 'read'), e({ rawInput: { fileName: '../l.txt' } }), e({ rawInput: { patch: 'rename from ../l.txt\nrename to a.txt' } }), e({ rawInput: { patch: 'copy from a.txt\ncopy to ../l.txt' } }), e({ rawInput: { patch: 'rename from .git/config' } }), e({ rawInput: { patch: '*** Delete File: a.txt' } }), e({ rawInput: { command: 'rm a.txt' } }),
+        e({ title: 'ai-hub baca_konteks', locations: [], rawInput: { command: 'ls' } }, 'other'), e({ title: 'ai-hub selesai_tugas', locations: [], rawInput: { path: '../l' } }, undefined)];
+      const wajar = [x('npm test'), x('git status && git diff src/a.js'), x('node uji/a.js 2>/dev/null'), e({ rawInput: { file_path: 'a.txt', content: 'x' } }), e({}, 'read'), e({ title: 'baca_konteks (ai-hub MCP Server)', locations: [], rawInput: {} }, 'other')];
+      sisaIzin = { nakal, wajar, menyelinap: [x('cat ../x', { commands: ['git status'] }), x('git status; Remove-Item a.txt', { commands: ['git status'] })], ubah: [ubah(`${process.cwd()}/a.txt`), ubah(`${process.cwd()}/a.txt`, '+++ b/dev/null'), ubah(`${process.cwd()}/../luar.txt`), ubah(`${process.cwd()}/.git/config`), ubah(`${process.cwd()}/a.txt`, '+++ b/a.txt\n+++ b/.git/config'), ubah(`${process.cwd()}/a.txt`, 'rename from a.txt\nrename to ../x'), ubah(`${process.cwd()}/.mcp.json::$DATA`), ubah(`${process.cwd()}/tautan/x.txt`)], hapus: [jalan('Remove-Item')], baca: [minta({ kind: 'execute', title: 'x', rawInput: { command: "git -C 'x/.git' status", commands: ['git status'] } }), minta({ kind: 'execute', title: 'x', rawInput: { command: 'Set-Content .mcp.json x', commands: ['Set-Content'] } })], terus: [jalan('npm test'), jalan('npm test'), jalan('npm test', 'Remove-Item')] }[teks] ?? [];
       if (sisaIzin.length) izinBerikut();
       else if (teks === '/compact') { kabar({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Compacted conversation history' } }); rpc({ id: j.id, result: { stopReason: 'end_turn' } }); } else jawab(`${samping ? 'samping' : jenis}: ${teks} [${pilih.model} ${pilih.effort}] ${mcp}${jumlah(p.prompt.filter((x) => x.type === 'image').length)}`.trim());
     } else if (j.result) { hasil.push(j.result.outcome.optionId ?? j.result.outcome.outcome); izinBerikut(); }
@@ -64,7 +79,7 @@ if (arg.includes('--acp')) {
   }
 } else if (arg[0] === 'exec') {
   let teks = '';
-  const m = nilai('-m') || nilai('-c') ? ` ${pakai()}` : '';
+  const m = nilai('-m') || arg.some((a) => a.startsWith('model_reasoning_effort')) ? ` ${pakai()}` : '';
   for await (const b of process.stdin) teks += b;
   tulis({ type: 'thread.started', thread_id: 'cx-1' });
   tulis({ type: 'item.completed', item: { type: 'agent_message', text: `${arg.includes('resume') ? 'lanjut' : 'baru'}: ${teks}${arg.includes('read-only') ? ' read-only' : ''}${m}${jumlah(arg.filter((a) => a.startsWith('--image=')).length)}` } });
